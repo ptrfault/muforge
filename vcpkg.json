@@ -1,0 +1,13 @@
+{
+  "name": "muforge",
+  "version-string": "0.1.0",
+  "description": "A tiny, customizable immediate-mode UI fork of microui",
+  "features": {
+    "demo": {
+      "description": "Build the SDL2/OpenGL demo",
+      "dependencies": [
+        "sdl2"
+      ]
+    }
+  }
+}
