@@ -20,6 +20,8 @@
 ** IN THE SOFTWARE.
 */
 
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,6 +47,36 @@
     expect((stk).idx > 0); \
     (stk).idx--;           \
   } while (0)
+
+
+typedef struct {
+  char padding;
+  muf_Command command;
+} muf_CommandAlignment;
+
+
+static size_t command_alignment(void) {
+  return offsetof(muf_CommandAlignment, command);
+}
+
+
+static size_t align_size(size_t size, size_t alignment) {
+  size_t remainder = size % alignment;
+  return remainder ? size + alignment - remainder : size;
+}
+
+
+static size_t align_command_offset(const muf_Context *ctx, size_t offset) {
+  uintptr_t address = (uintptr_t) (ctx->command_list.items + offset);
+  size_t alignment = command_alignment();
+  size_t remainder = address % alignment;
+  return remainder ? offset + alignment - remainder : offset;
+}
+
+
+static char* command_list_begin(muf_Context *ctx) {
+  return ctx->command_list.items + align_command_offset(ctx, 0);
+}
 
 
 static muf_Rect unclipped_rect = { 0, 0, 0x1000000, 0x1000000 };
@@ -137,7 +169,7 @@ void muf_init(muf_Context *ctx) {
 
 void muf_begin(muf_Context *ctx) {
   expect(ctx->text_width && ctx->text_height);
-  ctx->command_list.idx = 0;
+  ctx->command_list.idx = (int) align_command_offset(ctx, 0);
   ctx->root_list.idx = 0;
   ctx->scroll_target = NULL;
   ctx->hover_root = ctx->next_hover_root;
@@ -196,11 +228,11 @@ void muf_end(muf_Context *ctx) {
     /* if this is the first container then make the first command jump to it.
     ** otherwise set the previous container's tail to jump to this one */
     if (i == 0) {
-      muf_Command *cmd = (muf_Command*) ctx->command_list.items;
-      cmd->jump.dst = (char*) cnt->head + sizeof(muf_JumpCommand);
+      muf_Command *cmd = (muf_Command*) command_list_begin(ctx);
+      cmd->jump.dst = (char*) cnt->head + cnt->head->base.size;
     } else {
       muf_Container *prev = ctx->root_list.items[i - 1];
-      prev->tail->jump.dst = (char*) cnt->head + sizeof(muf_JumpCommand);
+      prev->tail->jump.dst = (char*) cnt->head + cnt->head->base.size;
     }
     /* make the last container's tail jump to the end of command list */
     if (i == n - 1) {
@@ -425,11 +457,21 @@ void muf_input_text(muf_Context *ctx, const char *text) {
 **============================================================================*/
 
 muf_Command* muf_push_command(muf_Context *ctx, int type, int size) {
-  muf_Command *cmd = (muf_Command*) (ctx->command_list.items + ctx->command_list.idx);
-  expect(ctx->command_list.idx + size < MUF_COMMANDLIST_SIZE);
+  size_t idx = (size_t) ctx->command_list.idx;
+  size_t capacity = sizeof(ctx->command_list.items);
+  size_t command_size;
+  muf_Command *cmd;
+
+  expect(size >= (int) sizeof(muf_BaseCommand));
+  expect(idx <= capacity);
+
+  command_size = align_size((size_t) size, command_alignment());
+  expect(command_size <= capacity - idx);
+
+  cmd = (muf_Command*) (ctx->command_list.items + idx);
   cmd->base.type = type;
-  cmd->base.size = size;
-  ctx->command_list.idx += size;
+  cmd->base.size = (int) command_size;
+  ctx->command_list.idx += (int) command_size;
   return cmd;
 }
 
@@ -438,7 +480,7 @@ int muf_next_command(muf_Context *ctx, muf_Command **cmd) {
   if (*cmd) {
     *cmd = (muf_Command*) (((char*) *cmd) + (*cmd)->base.size);
   } else {
-    *cmd = (muf_Command*) ctx->command_list.items;
+    *cmd = (muf_Command*) command_list_begin(ctx);
   }
   while ((char*) *cmd != ctx->command_list.items + ctx->command_list.idx) {
     if ((*cmd)->type != MUF_COMMAND_JUMP) { return 1; }
@@ -493,7 +535,11 @@ void muf_draw_text(muf_Context *ctx, muf_Font font, const char *str, int len,
   if (clipped == MUF_CLIP_PART) { muf_set_clip(ctx, muf_get_clip_rect(ctx)); }
   /* add command */
   if (len < 0) { len = strlen(str); }
-  cmd = muf_push_command(ctx, MUF_COMMAND_TEXT, sizeof(muf_TextCommand) + len);
+  cmd = muf_push_command(
+    ctx,
+    MUF_COMMAND_TEXT,
+    (int) (offsetof(muf_TextCommand, str) + (size_t) len + 1)
+  );
   memcpy(cmd->text.str, str, len);
   cmd->text.str[len] = '\0';
   cmd->text.pos = pos;
