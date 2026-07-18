@@ -1,0 +1,48 @@
+name: CMake
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows MSVC Debug
+            os: windows-2022
+            preset: windows-msvc-debug
+
+          - name: Linux GCC Debug
+            os: ubuntu-24.04
+            preset: linux-gcc-debug
+
+          - name: Linux Clang Debug
+            os: ubuntu-24.04
+            preset: linux-clang-debug
+
+          - name: Linux Clang Sanitizers
+            os: ubuntu-24.04
+            preset: linux-clang-sanitize
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure MSVC
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure, build and test
+        run: cmake --workflow --preset ${{ matrix.preset }}
